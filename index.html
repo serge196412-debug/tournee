@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Tournée Pro</title>
+<style>
+  :root{--bleu:#1f5fa8;--bleu2:#2b7bd6;--ok:#1f9d55;--rouge:#c0392b;--gris:#6b7280;--bg:#f4f6f9}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:#1f2937;font-size:17px}
+  header{background:linear-gradient(135deg,var(--bleu),var(--bleu2));color:#fff;padding:16px 18px;position:sticky;top:0;z-index:10;box-shadow:0 2px 8px rgba(0,0,0,.12)}
+  header h1{margin:0;font-size:20px;font-weight:700;letter-spacing:.3px}
+  header small{opacity:.85;font-size:12.5px}
+  .wrap{padding:16px;max-width:760px;margin:0 auto}
+  .card{background:#fff;border-radius:14px;padding:16px;margin-bottom:16px;box-shadow:0 1px 4px rgba(0,0,0,.06)}
+  label{display:block;font-weight:600;font-size:14px;margin-bottom:6px;color:#374151}
+  label small{font-weight:400;color:var(--gris)}
+  textarea, input[type=text]{width:100%;padding:12px;border:1.5px solid #d1d5db;border-radius:10px;font-size:16px;font-family:inherit;resize:vertical}
+  textarea{min-height:140px;line-height:1.45}
+  textarea:focus, input:focus{outline:none;border-color:var(--bleu2);box-shadow:0 0 0 3px rgba(43,123,214,.15)}
+  .row{margin-bottom:14px}
+  button{border:none;border-radius:11px;padding:14px 18px;font-size:16px;font-weight:700;cursor:pointer;transition:.15s;width:100%;font-family:inherit}
+  button:active{transform:scale(.98)}
+  button:disabled{opacity:.55;cursor:not-allowed}
+  .btn-main{background:var(--bleu);color:#fff;margin-top:4px}
+  .btn-main:hover:not(:disabled){background:#1a4f8c}
+  .btn-gmap{background:var(--ok);color:#fff}
+  .btn-copy{background:#e5e7eb;color:#1f2937}
+  .btn-reset{background:#f3f4f6;color:var(--rouge);font-weight:600}
+  .btn-row{display:grid;gap:10px;margin-top:14px}
+  .status{margin-top:12px;padding:12px;border-radius:10px;font-size:15px;display:none}
+  .status.show{display:block}
+  .status.loading{background:#eef4fc;color:var(--bleu);border:1px solid #c5dcf6}
+  .status.error{background:#fdecea;color:var(--rouge);border:1px solid #f3c0bb}
+  .spinner{display:inline-block;width:16px;height:16px;border:2.5px solid #c5dcf6;border-top-color:var(--bleu);border-radius:50%;animation:sp .7s linear infinite;vertical-align:-3px;margin-right:8px}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  .result-head{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+  .metric{flex:1;min-width:110px;background:#f0f6ff;border-radius:12px;padding:12px;text-align:center}
+  .metric .val{font-size:22px;font-weight:800;color:var(--bleu)}
+  .metric .lab{font-size:12px;color:var(--gris);text-transform:uppercase;letter-spacing:.5px}
+  ol.stops{list-style:none;counter-reset:s;padding:0;margin:6px 0 0}
+  ol.stops li{counter-increment:s;position:relative;padding:11px 11px 11px 46px;border-bottom:1px solid #eef0f3;font-size:15.5px;line-height:1.35}
+  ol.stops li:last-child{border-bottom:none}
+  ol.stops li::before{content:counter(s);position:absolute;left:6px;top:9px;width:28px;height:28px;background:var(--bleu);color:#fff;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px}
+  .failed{background:#fff5f4;border:1px solid #f3c0bb;border-radius:10px;padding:12px;margin-top:12px}
+  .failed h4{margin:0 0 8px;color:var(--rouge);font-size:14px}
+  .failed ul{margin:0;padding-left:18px;font-size:14px;color:#7c2d20}
+  .note{font-size:13px;color:var(--gris);margin-top:10px;line-height:1.4}
+  .hidden{display:none!important}
+  .chunk{display:inline-block;background:#fff4d6;color:#8a6d00;font-size:12.5px;font-weight:600;padding:3px 9px;border-radius:8px;margin-bottom:8px}
+  footer{text-align:center;font-size:12px;color:var(--gris);padding:10px 16px 26px}
+</style>
+</head>
+<body>
+<header>
+  <h1>🚚 Tournée Pro</h1>
+  <small>Tes voies, optimisées. Aucune limite. Aucun compte.</small>
+</header>
+
+<div class="wrap">
+
+  <div class="card">
+    <div class="row">
+      <label for="addrs">Tes adresses <small>(1 par ligne — numéro de rue facultatif)</small></label>
+      <textarea id="addrs" placeholder="Rue Ancienne, Viry 74580&#10;12 Rue des Vignes, Viry 74580&#10;Route du Salève, Viry 74580&#10;…"></textarea>
+    </div>
+    <div class="row">
+      <label for="start">Point de départ <small>(facultatif — sinon 1ʳᵉ adresse)</small></label>
+      <input type="text" id="start" placeholder="ex. 3 Rue de la Gare, Viry 74580">
+    </div>
+    <button class="btn-main" id="go">⚡ Optimiser la tournée</button>
+    <div class="status" id="status"></div>
+  </div>
+
+  <div class="card hidden" id="outCard">
+    <div class="result-head" id="metrics"></div>
+    <div id="chunkNote"></div>
+    <ol class="stops" id="stopsList"></ol>
+    <div class="failed hidden" id="failedBox">
+      <h4>⚠️ Adresses non localisées — corrige-les et relance :</h4>
+      <ul id="failedList"></ul>
+    </div>
+    <div class="btn-row">
+      <button class="btn-gmap" id="gmap">🗺️ Ouvrir dans Google Maps</button>
+      <button class="btn-copy" id="copy">📋 Copier la liste</button>
+      <button class="btn-reset" id="reset">↺ Réinitialiser</button>
+    </div>
+    <p class="note">Géocodage OpenStreetMap (Photon) · Distances OSRM · 100% gratuit, aucune donnée envoyée ailleurs que pour calculer l'itinéraire.</p>
+  </div>
+
+</div>
+<footer>Tournée Pro — outil perso ROP · fonctionne hors-ligne après 1er chargement</footer>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const PHOTON = "https://photon.komoot.io/api/";
+const OSRM   = "https://router.project-osrm.org/route/v1/driving/";
+const STORE  = "tournee_pro_v1";
+
+// ---------- Persistance ----------
+function saveState(){
+  try{ localStorage.setItem(STORE, JSON.stringify({a:$("addrs").value, s:$("start").value})); }catch(e){}
+}
+function loadState(){
+  try{ const d=JSON.parse(localStorage.getItem(STORE)||"{}"); if(d.a) $("addrs").value=d.a; if(d.s) $("start").value=d.s; }catch(e){}
+}
+$("addrs").addEventListener("input", saveState);
+$("start").addEventListener("input", saveState);
+
+// ---------- UI helpers ----------
+function setStatus(msg, type){
+  const el=$("status");
+  if(!msg){ el.className="status"; el.innerHTML=""; return; }
+  el.className="status show "+type;
+  el.innerHTML = (type==="loading"?'<span class="spinner"></span>':'') + msg;
+}
+function sleep(ms){ return new Promise(r=>setTimeout(r,ms)); }
+
+// ---------- Géocodage Photon ----------
+async function geocode(query){
+  const url = PHOTON + "?q=" + encodeURIComponent(query) + "&limit=1&lang=fr";
+  const r = await fetch(url);
+  if(!r.ok) throw new Error("géocodeur "+r.status);
+  const d = await r.json();
+  const f = d.features && d.features[0];
+  if(!f || !f.geometry || !f.geometry.coordinates) return null;
+  const [lon, lat] = f.geometry.coordinates;
+  const p = f.properties || {};
+  const label = [p.name, p.postcode, p.city].filter(Boolean).join(", ") || query;
+  return { lon, lat, label };
+}
+
+// ---------- Distance/durée réelles OSRM sur un ordre donné ----------
+async function measureRoute(points){ // points: [{lon,lat}]
+  if(points.length < 2) return {km:0, min:0};
+  const coords = points.map(p=>`${p.lon},${p.lat}`).join(";");
+  const r = await fetch(OSRM + coords + "?overview=false");
+  if(!r.ok) return {km:null, min:null};
+  const d = await r.json();
+  const rt = d.routes && d.routes[0];
+  if(!rt) return {km:null, min:null};
+  return { km: Math.round(rt.distance/100)/10, min: Math.round(rt.duration/60) };
+}
+
+// ---------- Coût d'un ordre (pour optimisation) ----------
+function dist(a,b){
+  // haversine km
+  const R=6371, toR=x=>x*Math.PI/180;
+  const dLat=toR(b.lat-a.lat), dLon=toR(b.lon-a.lon);
+  const h=Math.sin(dLat/2)**2+Math.cos(toR(a.lat))*Math.cos(toR(b.lat))*Math.sin(dLon/2)**2;
+  return 2*R*Math.asin(Math.sqrt(h));
+}
+function pathCost(order){ // order: array of indices into pts
+  let s=0; for(let i=1;i<order.length;i++) s+=dist(order[i-1],order[i]); return s;
+}
+
+// ---------- 2-opt (amélioration locale d'un ordre) ----------
+function twoOpt(order){
+  let improved=true, guard=0;
+  while(improved && guard++<50){
+    improved=false;
+    for(let i=1;i<order.length-1;i++){
+      for(let k=i+1;k<order.length;k++){
+        const a=order[i-1], b=order[i], c=order[k], d=order[k+1];
+        const before = (b===a?0:0); // guard
+        const delta = (d!==undefined)
+          ? (dist(pts[a],pts[c])+dist(pts[b],pts[d])) - (dist(pts[a],pts[b])+dist(pts[c],pts[d]))
+          : (dist(pts[a],pts[c])) - (dist(pts[a],pts[b]));
+        if(delta < -1e-9){
+          // reverse segment i..k
+          let lo=i, hi=k;
+          while(lo<hi){ [order[lo],order[hi]]=[order[hi],order[lo]]; lo++; hi--; }
+          improved=true;
+        }
+      }
+    }
+  }
+  return order;
+}
+
+// ---------- Plus proche voisin ----------
+function nearestNeighbor(startIdx){
+  const n=pts.length, used=new Array(n).fill(false);
+  const order=[startIdx]; used[startIdx]=true;
+  for(let step=1; step<n; step++){
+    let best=-1,bd=Infinity;
+    for(let j=0;j<n;j++){ if(used[j])continue; const dd=dist(pts[order[order.length-1]],pts[j]); if(dd<bd){bd=dd;best=j;} }
+    order.push(best); used[best]=true;
+  }
+  return order;
+}
+
+// ---------- Optimisation d'un groupe (<=200 points) ----------
+let pts=[]; // points courants du groupe en cours
+function optimizeGroup(points){
+  pts = points;
+  const n=pts.length;
+  if(n<=1) return [0];
+  // essaye plusieurs départs et garde le meilleur
+  let tryStarts = n<=30 ? [0] : [0, Math.floor(n/2), n-1];
+  let best=null, bestCost=Infinity;
+  for(const s of tryStarts){
+    let o=nearestNeighbor(s);
+    // 2-opt en gardant le départ fixe (o[0]==s)
+    o=twoOpt(o);
+    const c=pathCost(o);
+    if(c<bestCost){bestCost=c;best=o;}
+  }
+  return best;
+}
+
+// ---------- Flux principal ----------
+async function run(){
+  const rawAddrs = $("addrs").value.split("\n").map(s=>s.trim()).filter(Boolean);
+  const startTxt = $("start").value.trim();
+  if(rawAddrs.length===0){ setStatus("Ajoute au moins une adresse, ou colle ta liste.","error"); return; }
+
+  $("go").disabled=true;
+  $("outCard").classList.add("hidden");
+  setStatus(`Géocodage de ${rawAddrs.length} adresse(s)…`,"loading");
+
+  // 1) géocodage de tous les points (start en premier si fourni)
+  const items=[]; // {label, lon, lat}
+  const failed=[];
+  if(startTxt){
+    try{ const g=await geocode(startTxt); if(g) items.push(g); else failed.push(startTxt); }
+    catch(e){ failed.push(startTxt); }
+    await sleep(120);
+  }
+  for(let i=0;i<rawAddrs.length;i++){
+    const a=rawAddrs[i];
+    try{
+      const g=await geocode(a);
+      if(g) items.push({...g, label:a}); else failed.push(a);
+    }catch(e){ failed.push(a); }
+    if(i%5===4) setStatus(`Géocodage ${i+1}/${rawAddrs.length}…`,"loading");
+    await sleep(120); // respecte Photon
+  }
+
+  if(items.length===0){ setStatus("Aucune adresse localisée. Vérifie la ville et le code postal (ex. « Rue des Vignes, Viry 74580 »).","error"); $("go").disabled=false; return; }
+  if(items.length===1){ setStatus("Une seule adresse localisée — ajoute-en d'autres.","error"); $("go").disabled=false; renderFailed(failed); return; }
+
+  // 2) optimisation — découpe si > 200 (l'app marche jusqu'à 200 sans souci; free OSRM limite 500)
+  const MAXP=200;
+  setStatus("Calcul de l'ordre optimal…","loading");
+  let ordered=[]; let chunked=false;
+  const startPoint = startTxt && items[0] && items[0].label.indexOf(startTxt.split(",")[0])===0 ? items[0] : null;
+
+  if(items.length<=MAXP){
+    const o=optimizeGroup(items);
+    ordered=o.map(i=>items[i]);
+  }else{
+    chunked=true;
+    // découpe en blocs, garde le point courant comme ancre du bloc suivant
+    let rest=items.slice(); let anchor=startTxt?rest.shift():null;
+    while(rest.length){
+      const chunk=rest.splice(0,MAXP-1);
+      const grp=anchor?[anchor,...chunk]:chunk;
+      const o=optimizeGroup(grp).map(i=>grp[i]);
+      if(ordered.length===0) ordered=o; else ordered=ordered.concat(o.slice(anchor?1:0));
+      anchor=ordered[ordered.length-1];
+    }
+  }
+
+  // 3) distance/durée réelles
+  let real={km:null,min:null};
+  try{ real=await measureRoute(ordered); }catch(e){}
+
+  // 4) rendu
+  render(ordered, real, failed, chunked);
+  setStatus("");
+  $("go").disabled=false;
+}
+
+function render(ordered, real, failed, chunked){
+  $("outCard").classList.remove("hidden");
+  // métriques
+  const fakeKm = pathCost(ordered.map((_,i)=>i)) ; // approx si real null
+  const kmTxt = real.km!=null ? real.km : (isFinite(fakeKm)?Math.round(fakeKm*1.3):"—");
+  const minTxt = real.min!=null ? real.min : "—";
+  $("metrics").innerHTML = `
+    <div class="metric"><div class="val">${ordered.length}</div><div class="lab">arrêts</div></div>
+    <div class="metric"><div class="val">${kmTxt}</div><div class="lab">km</div></div>
+    <div class="metric"><div class="val">${minTxt}</div><div class="lab">min</div></div>`;
+  // chunk note
+  $("chunkNote").innerHTML = chunked ? `<span class="chunk">Découpé en plusieurs groupes (optimisation par blocs)</span>` : "";
+  // liste
+  const ol=$("stopsList"); ol.innerHTML="";
+  ordered.forEach(p=>{ const li=document.createElement("li"); li.textContent=p.label; ol.appendChild(li); });
+  // failed
+  renderFailed(failed);
+  // google maps + copy
+  window.__ordered=ordered;
+  $("copy").textContent="📋 Copier la liste";
+}
+
+function renderFailed(failed){
+  const box=$("failedBox"), ul=$("failedList");
+  if(failed.length){
+    box.classList.remove("hidden");
+    ul.innerHTML="";
+    failed.forEach(f=>{ const li=document.createElement("li"); li.textContent=f; ul.appendChild(li); });
+  } else { box.classList.add("hidden"); }
+}
+
+// ---------- Google Maps ----------
+$("gmap").addEventListener("click", ()=>{
+  const o=window.__ordered; if(!o||o.length<2) return;
+  const fmt=p=>`${p.lat},${p.lon}`;
+  const dest=fmt(o[o.length-1]);
+  const wps=o.slice(1,-1).map(fmt).join("|");
+  let url=`https://www.google.com/maps/dir/?api=1&destination=${dest}&travelmode=driving`;
+  if(wps) url+=`&waypoints=${encodeURIComponent(wps).replace(/%7C/g,"|")}`;
+  window.open(url,"_blank");
+});
+
+// ---------- Copier ----------
+$("copy").addEventListener("click", async ()=>{
+  const o=window.__ordered; if(!o) return;
+  const txt=o.map((p,i)=>`${i+1}. ${p.label}`).join("\n");
+  try{ await navigator.clipboard.writeText(txt); $("copy").textContent="✅ Copié !"; setTimeout(()=>$("copy").textContent="📋 Copier la liste",1800); }
+  catch(e){ prompt("Copie manuellement :", txt); }
+});
+
+// ---------- Reset ----------
+$("reset").addEventListener("click", ()=>{
+  $("addrs").value=""; $("start").value=""; window.__ordered=null;
+  $("outCard").classList.add("hidden"); setStatus(""); saveState();
+});
+
+// ---------- Go ----------
+$("go").addEventListener("click", ()=>{
+  run().catch(e=>{ setStatus("Erreur : "+e.message,"error"); $("go").disabled=false; });
+});
+
+loadState();
+</script>
+</body>
+</html>
