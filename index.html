@@ -82,10 +82,10 @@
         </label>
         <div class="zone-inline">
           <input type="text" id="zoneCity" placeholder="Ville, code postal (si auto décoché)" value="Viry 74580">
-          <input type="number" id="zoneRadius" min="3" max="200" step="5" value="80" title="Rayon en km">
+          <input type="number" id="zoneRadius" min="3" max="100" step="5" value="50" title="Rayon en km">
           <span class="zone-unit">km</span>
         </div>
-        <p class="note" style="margin-top:6px">En auto, le centre est calculé sur TES adresses du jour, et seuls les points VRAIMENT aberrants (voie posée à 200 km) sont écartés. Une tournée peut traverser plusieurs communes (ex. route d'Annemasse) : le large rayon par défaut les tolère.</p>
+        <p class="note" style="margin-top:6px">Un secteur de centre ne dépasse pas ~50 km : le rayon par défaut écarte les points vraiment aberrants (voie posée à 200 km) tout en tolérant une tournée qui traverse plusieurs communes (ex. route d'Annemasse).</p>
       </div>
     </details>
     <button class="btn-main" id="go">⚡ Optimiser la tournée</button>
@@ -133,7 +133,7 @@ $("start").addEventListener("input", saveState);
 // En manuel : on fixe le centre sur la ville saisie, rayon saisi.
 async function applyZoneFromUI(){
   const auto=$("zoneAuto").checked;
-  const rad=parseFloat($("zoneRadius").value)||80;
+  const rad=parseFloat($("zoneRadius").value)||50;
   ZONE.radiusKm=rad; ZONE.on=true; ZONE.auto=auto;
   if(auto){ ZONE.lat=null; ZONE.lon=null; saveZone(); return; }
   const txt=$("zoneCity").value.trim();
@@ -146,7 +146,7 @@ async function applyZoneFromUI(){
 }
 $("zoneAuto").addEventListener("change", ()=>{ $("zoneCity").disabled=$("zoneAuto").checked; applyZoneFromUI(); });
 $("zoneCity").addEventListener("change", applyZoneFromUI);
-$("zoneRadius").addEventListener("change", ()=>{ ZONE.radiusKm=parseFloat($("zoneRadius").value)||80; saveZone(); });
+$("zoneRadius").addEventListener("change", ()=>{ ZONE.radiusKm=parseFloat($("zoneRadius").value)||50; saveZone(); });
 function syncZoneUI(){
   $("zoneAuto").checked = ZONE.auto!==false;
   $("zoneCity").disabled = $("zoneAuto").checked;
@@ -167,7 +167,7 @@ function sleep(ms){ return new Promise(r=>setTimeout(r,ms)); }
 // puis on calcule le centre médian de la tournée et on refuse les points aberrants
 // (une voie inconnue que Photon pose à 300 km). Si "zoneMode" = manuel, on utilise
 // le centre/rayon saisis ; sinon = auto (défaut), pour n'importe quel secteur.
-let ZONE = { lat:null, lon:null, radiusKm:80, on:true, auto:true };
+let ZONE = { lat:null, lon:null, radiusKm:50, on:true, auto:true };
 const LS_ZONE = "tournee_zone_v2";
 function loadZone(){ try{ const z=JSON.parse(localStorage.getItem(LS_ZONE)||"null"); if(z) ZONE={...ZONE,...z}; }catch(e){} }
 function saveZone(){ try{ localStorage.setItem(LS_ZONE, JSON.stringify({auto:ZONE.auto, radiusKm:ZONE.radiusKm})); }catch(e){} }
@@ -328,7 +328,7 @@ async function run(){
   $("go").disabled=true;
   $("outCard").classList.add("hidden");
   // zone : manuel (centre saisi) OU auto (centre calculé sur les adresses du jour)
-  ZONE.radiusKm = parseFloat($("zoneRadius").value)||80;
+  ZONE.radiusKm = parseFloat($("zoneRadius").value)||50;
   ZONE.auto = $("zoneAuto").checked;
   ZONE.on = true;
   const manualCenter = ZONE.auto ? null : (ZONE.lat!=null?{lat:ZONE.lat,lon:ZONE.lon}:null);
