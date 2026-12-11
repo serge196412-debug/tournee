@@ -82,10 +82,10 @@
         </label>
         <div class="zone-inline">
           <input type="text" id="zoneCity" placeholder="Ville, code postal (si auto décoché)" value="Viry 74580">
-          <input type="number" id="zoneRadius" min="3" max="120" step="1" value="25" title="Rayon en km">
+          <input type="number" id="zoneRadius" min="3" max="200" step="5" value="80" title="Rayon en km">
           <span class="zone-unit">km</span>
         </div>
-        <p class="note" style="margin-top:6px">En auto, le centre est calculé sur TES adresses du jour, et les points aberrants (voie posée à 200 km) sont écartés. Le rayon ne sert qu'à tolérer les écarts de saisie.</p>
+        <p class="note" style="margin-top:6px">En auto, le centre est calculé sur TES adresses du jour, et seuls les points VRAIMENT aberrants (voie posée à 200 km) sont écartés. Une tournée peut traverser plusieurs communes (ex. route d'Annemasse) : le large rayon par défaut les tolère.</p>
       </div>
     </details>
     <button class="btn-main" id="go">⚡ Optimiser la tournée</button>
@@ -133,7 +133,7 @@ $("start").addEventListener("input", saveState);
 // En manuel : on fixe le centre sur la ville saisie, rayon saisi.
 async function applyZoneFromUI(){
   const auto=$("zoneAuto").checked;
-  const rad=parseFloat($("zoneRadius").value)||25;
+  const rad=parseFloat($("zoneRadius").value)||80;
   ZONE.radiusKm=rad; ZONE.on=true; ZONE.auto=auto;
   if(auto){ ZONE.lat=null; ZONE.lon=null; saveZone(); return; }
   const txt=$("zoneCity").value.trim();
@@ -146,7 +146,7 @@ async function applyZoneFromUI(){
 }
 $("zoneAuto").addEventListener("change", ()=>{ $("zoneCity").disabled=$("zoneAuto").checked; applyZoneFromUI(); });
 $("zoneCity").addEventListener("change", applyZoneFromUI);
-$("zoneRadius").addEventListener("change", ()=>{ ZONE.radiusKm=parseFloat($("zoneRadius").value)||25; saveZone(); });
+$("zoneRadius").addEventListener("change", ()=>{ ZONE.radiusKm=parseFloat($("zoneRadius").value)||80; saveZone(); });
 function syncZoneUI(){
   $("zoneAuto").checked = ZONE.auto!==false;
   $("zoneCity").disabled = $("zoneAuto").checked;
@@ -167,7 +167,7 @@ function sleep(ms){ return new Promise(r=>setTimeout(r,ms)); }
 // puis on calcule le centre médian de la tournée et on refuse les points aberrants
 // (une voie inconnue que Photon pose à 300 km). Si "zoneMode" = manuel, on utilise
 // le centre/rayon saisis ; sinon = auto (défaut), pour n'importe quel secteur.
-let ZONE = { lat:null, lon:null, radiusKm:20, on:true, auto:true };
+let ZONE = { lat:null, lon:null, radiusKm:80, on:true, auto:true };
 const LS_ZONE = "tournee_zone_v2";
 function loadZone(){ try{ const z=JSON.parse(localStorage.getItem(LS_ZONE)||"null"); if(z) ZONE={...ZONE,...z}; }catch(e){} }
 function saveZone(){ try{ localStorage.setItem(LS_ZONE, JSON.stringify({auto:ZONE.auto, radiusKm:ZONE.radiusKm})); }catch(e){} }
@@ -195,9 +195,16 @@ function centroid(points){
 // Renvoie TOUJOURS le meilleur candidat trouvé (avec sa distance au centre de
 // référence s'il y en a un). NE filtre PAS ici : le filtrage zone se fait APRÈS,
 // une fois le centre de la tournée calculé (mode auto).
-async function geocode(query, refPt){
+async function geocode(query, refPt, cityHint){
   const bias = refPt && typeof refPt.lat==="number" ? `&lat=${refPt.lat}&lon=${refPt.lon}&zoom=12` : "";
-  const url = PHOTON + "?q=" + encodeURIComponent(query) + "&limit=5&lang=fr" + bias;
+  // cityHint : si l'adresse n'a pas de ville/CP, on la complète avec la ville de la tournée.
+  // Mais une adresse qui porte DÉJÀ une ville est respectée telle quelle (une tournée peut traverser plusieurs communes).
+  let q = query;
+  if(cityHint && !/\d{4,5}/.test(query) && query.indexOf(cityHint)<0){
+    const parts = query.split(",").map(s=>s.trim());
+    if(parts.length < 3) q = query + ", " + cityHint;
+  }
+  const url = PHOTON + "?q=" + encodeURIComponent(q) + "&limit=5&lang=fr" + bias;
   let lastErr=null;
   for(let attempt=0; attempt<3; attempt++){
     try{
@@ -321,11 +328,25 @@ async function run(){
   $("go").disabled=true;
   $("outCard").classList.add("hidden");
   // zone : manuel (centre saisi) OU auto (centre calculé sur les adresses du jour)
-  ZONE.radiusKm = parseFloat($("zoneRadius").value)||25;
+  ZONE.radiusKm = parseFloat($("zoneRadius").value)||80;
   ZONE.auto = $("zoneAuto").checked;
   ZONE.on = true;
   const manualCenter = ZONE.auto ? null : (ZONE.lat!=null?{lat:ZONE.lat,lon:ZONE.lon}:null);
-  const refBias = manualCenter;
+
+  // Ville de la tournée : déduite du code postal/ville présent dans la liste, ou de l'adresse de départ.
+  // Sert de "hint" aux lignes qui n'ont PAS de ville (ex. « route d'Annemasse »).
+  function deduceCityHint(){
+    for(const a of [startTxt, ...rawAddrs]){
+      const m = a.match(/\b(\d{5})\s+([A-Za-zÀ-ÿ'\- ]+?)\s*$/);
+      if(m) return `${m[1]} ${m[2].trim()}`;
+      const m2 = a.match(/,\s*([A-Za-zÀ-ÿ'\- ]+?)\s*$/);
+      if(m2) return m2[1].trim();
+    }
+    return "";
+  }
+  const cityHint = manualCenter ? "" : deduceCityHint();
+  // 1re adresse "fiable" = celle qui porte un CP/ville, sert d'ancre (point de référence) pour affiner les suivantes.
+  let refBias = manualCenter;
   setStatus(`Géocodage de ${rawAddrs.length} adresse(s)…`,"loading");
 
   // 1) géocodage de tous les points (start en premier si fourni). On garde TOUT,
@@ -338,14 +359,17 @@ async function run(){
     else failed.push(`${a} → introuvable (ajoute la ville + code postal)`);
   };
   if(startTxt){
-    try{ const g=await geocode(startTxt, refBias); if(g){ g.label=startTxt; g.isStart=true; raw.push(g); } else pushFail(startTxt,null); }
+    try{ const g=await geocode(startTxt, refBias, cityHint); if(g){ g.label=startTxt; g.isStart=true; raw.push(g); } else pushFail(startTxt,null); }
     catch(e){ pushFail(startTxt,e); }
     await sleep(250);
   }
   for(let i=0;i<rawAddrs.length;i++){
     const a=rawAddrs[i];
     try{
-      const g=await geocode(a, refBias);
+      const g=await geocode(a, refBias, cityHint);
+      // Dès qu'une adresse portant un CP s'ancre, on recentre les suivantes dessus
+      // (repli-ancrage : permet de suivre une tournée qui traverse plusieurs communes).
+      if(g && /\d{4,5}/.test(a) && refBias===manualCenter){ refBias = { lat:g.lat, lon:g.lon }; }
       if(g && typeof g.lon==="number" && typeof g.lat==="number") raw.push({ lon:g.lon, lat:g.lat, label:a });
       else pushFail(a,null);
     }catch(e){ pushFail(a,e); }
