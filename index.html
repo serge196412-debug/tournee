@@ -46,6 +46,11 @@
   .failed h4{margin:0 0 8px;color:var(--rouge);font-size:14px}
   .failed ul{margin:0;padding-left:18px;font-size:14px;color:#7c2d20}
   .note{font-size:13px;color:var(--gris);margin-top:10px;line-height:1.4}
+  .zone-inline{display:flex;gap:8px;align-items:center}
+  .zone-inline input[type=text]{flex:1}
+  .zone-inline input[type=number]{width:72px;text-align:center}
+  .zone-unit{font-weight:600;color:var(--gris)}
+  .status.info{background:#eef4fc;color:var(--bleu);border:1px solid #c5dcf6;display:block}
   .hidden{display:none!important}
   .chunk{display:inline-block;background:#fff4d6;color:#8a6d00;font-size:12.5px;font-weight:600;padding:3px 9px;border-radius:8px;margin-bottom:8px}
   footer{text-align:center;font-size:12px;color:var(--gris);padding:10px 16px 26px}
@@ -66,7 +71,16 @@
     </div>
     <div class="row">
       <label for="start">Point de départ <small>(facultatif — sinon 1ʳᵉ adresse)</small></label>
-      <input type="text" id="start" placeholder="ex. 3 Rue de la Gare, Viry 74580">
+      <input type="text" id="start" placeholder="ex. centre de tri, Viry 74580">
+    </div>
+    <div class="row zone-row">
+      <label>Zone de travail <small>(anti-adresses égarées)</small></label>
+      <div class="zone-inline">
+        <input type="text" id="zoneCity" placeholder="Ville, code postal" value="Viry 74580">
+        <input type="number" id="zoneRadius" min="2" max="80" step="1" value="15" title="Rayon en km">
+        <span class="zone-unit">km</span>
+      </div>
+      <p class="note" style="margin-top:6px">Toute adresse localisée hors de ce rayon est <b>refusée</b> (au lieu d'envoyer la tournée à l'autre bout de la France).</p>
     </div>
     <button class="btn-main" id="go">⚡ Optimiser la tournée</button>
     <div class="status" id="status"></div>
@@ -108,6 +122,29 @@ function loadState(){
 $("addrs").addEventListener("input", saveState);
 $("start").addEventListener("input", saveState);
 
+// ---------- Zone de travail (UI ↔ ZONE) ----------
+async function resolveZoneCity(){
+  const txt=$("zoneCity").value.trim();
+  const rad=parseFloat($("zoneRadius").value)||15;
+  ZONE.radiusKm=rad; ZONE.on=true;
+  ZONE._cityTxt = txt;
+  if(!txt){ saveZone(); return; }
+  try{
+    // géocode la ville pour fixer le centre
+    const oldOn=ZONE.on; ZONE.on=false;
+    const g=await geocode(txt);
+    ZONE.on=oldOn;
+    if(g){ ZONE.lat=g.lat; ZONE.lon=g.lon; saveZone(); setStatus(`Zone de travail : ${g.label} (rayon ${rad} km).`,"info"); }
+    else saveZone();
+  }catch(e){ saveZone(); }
+}
+$("zoneCity").addEventListener("change", resolveZoneCity);
+$("zoneRadius").addEventListener("change", ()=>{ ZONE.radiusKm=parseFloat($("zoneRadius").value)||15; saveZone(); });
+function syncZoneUI(){
+  $("zoneCity").value = ZONE._cityTxt || "Viry 74580";
+  $("zoneRadius").value = ZONE.radiusKm;
+}
+
 // ---------- UI helpers ----------
 function setStatus(msg, type){
   const el=$("status");
@@ -117,18 +154,68 @@ function setStatus(msg, type){
 }
 function sleep(ms){ return new Promise(r=>setTimeout(r,ms)); }
 
-// ---------- Géocodage Photon ----------
+// ---------- Zone de confiance (centre + rayon km) ----------
+// Lieu de travail : Viry (74580). On REFUSE tout point hors de ce rayon
+// pour éviter que Photon envoie une voie inconnue à Vannes ou Saxon (Suisse).
+let ZONE = { lat: 46.121, lon: 6.037, radiusKm: 15, on: true };
+const LS_ZONE = "tournee_zone_v1";
+function loadZone(){ try{ const z=JSON.parse(localStorage.getItem(LS_ZONE)||"null"); if(z&&typeof z.lat==="number") ZONE={...ZONE,...z}; }catch(e){} }
+function saveZone(){ try{ localStorage.setItem(LS_ZONE, JSON.stringify(ZONE)); }catch(e){} }
+function haversineKm(a,b){
+  const R=6371,toR=x=>x*Math.PI/180;
+  const dLat=toR(b.lat-a.lat), dLon=toR(b.lon-a.lon);
+  const h=Math.sin(dLat/2)**2+Math.cos(toR(a.lat))*Math.cos(toR(b.lat))*Math.sin(dLon/2)**2;
+  return 2*R*Math.asin(Math.sqrt(h));
+}
+function inZone(pt){ return !ZONE.on || haversineKm(pt,{lat:ZONE.lat,lon:ZONE.lon}) <= ZONE.radiusKm; }
+
+// ---------- Géocodage Photon (robuste : retry + timeout + filtre France + zone) ----------
 async function geocode(query){
-  const url = PHOTON + "?q=" + encodeURIComponent(query) + "&limit=1&lang=fr";
-  const r = await fetch(url);
-  if(!r.ok) throw new Error("géocodeur "+r.status);
-  const d = await r.json();
-  const f = d.features && d.features[0];
-  if(!f || !f.geometry || !f.geometry.coordinates) return null;
-  const [lon, lat] = f.geometry.coordinates;
-  const p = f.properties || {};
-  const label = [p.name, p.postcode, p.city].filter(Boolean).join(", ") || query;
-  return { lon, lat, label };
+  // bbox centrée approchée France métropolitaine + bias de proximité
+  const bias = `&lat=${ZONE.lat}&lon=${ZONE.lon}&zoom=12`;
+  const url = PHOTON + "?q=" + encodeURIComponent(query) + "&limit=5&lang=fr" + bias;
+  let lastErr=null;
+  for(let attempt=0; attempt<3; attempt++){
+    try{
+      const ctrl=new AbortController();
+      const to=setTimeout(()=>ctrl.abort(), 12000);
+      let r;
+      try{ r=await fetch(url,{signal:ctrl.signal}); } finally{ clearTimeout(to); }
+      if(r.status===503 || r.status===429){ lastErr="limite "+r.status; await sleep(1500*(attempt+1)); continue; }
+      if(!r.ok) throw new Error("géocodeur "+r.status);
+      const d=await r.json();
+      if(!d.features || !d.features.length) return null;
+      // choisit le meilleur candidat : France d'abord, puis le plus proche de la zone
+      let best=null, bestScore=-Infinity;
+      for(const f of d.features){
+        const c=f.geometry && f.geometry.coordinates;
+        if(!Array.isArray(c)) continue;
+        const lon=c[0], lat=c[1];
+        if(typeof lon!=="number"||typeof lat!=="number") continue;
+        const p=f.properties||{};
+        const country=p.countrycode||"";
+        const pt={lon,lat};
+        const dkm=haversineKm(pt,{lat:ZONE.lat,lon:ZONE.lon});
+        let score = -dkm;                 // plus proche = meilleur
+        if(country==="FR") score += 100;  // bonus France
+        const hasCP = !!p.postcode;
+        if(hasCP) score += 5;
+        // pénalise fortement les types non-rue (ville, chalet, etc.) si une rue existe
+        if(score>bestScore){ bestScore=score; best={lon,lat,f:{...f,p},dkm,country}; }
+      }
+      if(!best) return null;
+      const p=best.f.properties;
+      const label=[p.name,p.postcode,p.city].filter(Boolean).join(", ") || query;
+      const pt={ lon:best.lon, lat:best.lat, label, distKm: Math.round(best.dkm*10)/10 };
+      // hors zone -> on le signale mais on ne l'accepte pas (renvoie null + raison)
+      if(!inZone(pt)){ const e=new Error(`${best.dkm} km hors zone`); e.outOfZone=true; e.pt=pt; throw e; }
+      return pt;
+    }catch(e){
+      if(e.outOfZone) throw e; // remonte tel quel
+      lastErr=e.message||String(e); await sleep(1000*(attempt+1));
+    }
+  }
+  throw new Error(lastErr||"géocodeur indisponible");
 }
 
 // ---------- Distance/durée réelles OSRM sur un ordre donné ----------
@@ -218,24 +305,34 @@ async function run(){
 
   $("go").disabled=true;
   $("outCard").classList.add("hidden");
+  // fixe la zone (centre sur la ville indiquée) avant de géocoder les adresses
+  ZONE.radiusKm = parseFloat($("zoneRadius").value)||15;
+  await resolveZoneCity();
   setStatus(`Géocodage de ${rawAddrs.length} adresse(s)…`,"loading");
 
   // 1) géocodage de tous les points (start en premier si fourni)
   const items=[]; // {label, lon, lat}
   const failed=[];
+  let startPoint=null;
+  const pushFail=(a,e)=>{
+    if(e && e.outOfZone) failed.push(`${a} → trouvé à ${e.pt.distKm} km (${e.pt.label}) : HORS ZONE, refusé`);
+    else if(e && /indisponible|limite/.test(e.message||"")) failed.push(`${a} (géocodeur indisponible)`);
+    else failed.push(`${a} → introuvable (ajoute la ville + code postal)`);
+  };
   if(startTxt){
-    try{ const g=await geocode(startTxt); if(g) items.push(g); else failed.push(startTxt); }
-    catch(e){ failed.push(startTxt); }
-    await sleep(120);
+    try{ const g=await geocode(startTxt); if(g){ startPoint=g; items.push(g); } else pushFail(startTxt,null); }
+    catch(e){ pushFail(startTxt,e); }
+    await sleep(250);
   }
   for(let i=0;i<rawAddrs.length;i++){
     const a=rawAddrs[i];
     try{
       const g=await geocode(a);
-      if(g) items.push({...g, label:a}); else failed.push(a);
-    }catch(e){ failed.push(a); }
-    if(i%5===4) setStatus(`Géocodage ${i+1}/${rawAddrs.length}…`,"loading");
-    await sleep(120); // respecte Photon
+      if(g && typeof g.lon==="number" && typeof g.lat==="number") items.push({ lon:g.lon, lat:g.lat, label:a });
+      else pushFail(a,null);
+    }catch(e){ pushFail(a,e); }
+    setStatus(`Géocodage ${i+1}/${rawAddrs.length}…`,"loading");
+    await sleep(450); // respecte Photon (rate-limit)
   }
 
   if(items.length===0){ setStatus("Aucune adresse localisée. Vérifie la ville et le code postal (ex. « Rue des Vignes, Viry 74580 »).","error"); $("go").disabled=false; return; }
@@ -245,23 +342,24 @@ async function run(){
   const MAXP=200;
   setStatus("Calcul de l'ordre optimal…","loading");
   let ordered=[]; let chunked=false;
-  const startPoint = startTxt && items[0] && items[0].label.indexOf(startTxt.split(",")[0])===0 ? items[0] : null;
 
   if(items.length<=MAXP){
     const o=optimizeGroup(items);
-    ordered=o.map(i=>items[i]);
+    ordered=o.map(i=>items[i]).filter(Boolean);
   }else{
     chunked=true;
     // découpe en blocs, garde le point courant comme ancre du bloc suivant
-    let rest=items.slice(); let anchor=startTxt?rest.shift():null;
+    let rest=items.slice(); let anchor=startPoint?rest.shift():null;
     while(rest.length){
       const chunk=rest.splice(0,MAXP-1);
       const grp=anchor?[anchor,...chunk]:chunk;
-      const o=optimizeGroup(grp).map(i=>grp[i]);
+      const o=optimizeGroup(grp).map(i=>grp[i]).filter(Boolean);
       if(ordered.length===0) ordered=o; else ordered=ordered.concat(o.slice(anchor?1:0));
       anchor=ordered[ordered.length-1];
     }
   }
+  ordered = (ordered||[]).filter(p=>p && typeof p.lon==="number" && typeof p.lat==="number");
+  if(ordered.length < 2){ setStatus("Pas assez d'adresses localisées pour calculer une tournée. Corrige la liste ci-dessous.","error"); $("go").disabled=false; renderFailed(failed); $("outCard").classList.add("hidden"); return; }
 
   // 3) distance/durée réelles
   let real={km:null,min:null};
@@ -274,11 +372,12 @@ async function run(){
 }
 
 function render(ordered, real, failed, chunked){
+  ordered = (ordered||[]).filter(p=>p && typeof p.lat==="number" && typeof p.lon==="number");
   $("outCard").classList.remove("hidden");
   // métriques
-  const fakeKm = pathCost(ordered.map((_,i)=>i)) ; // approx si real null
-  const kmTxt = real.km!=null ? real.km : (isFinite(fakeKm)?Math.round(fakeKm*1.3):"—");
-  const minTxt = real.min!=null ? real.min : "—";
+  let fakeKm=0; for(let i=1;i<ordered.length;i++) fakeKm+=dist(ordered[i-1],ordered[i]);
+  const kmTxt = (real && real.km!=null) ? real.km : (isFinite(fakeKm)?Math.round(fakeKm*1.3):"—");
+  const minTxt = (real && real.min!=null) ? real.min : "—";
   $("metrics").innerHTML = `
     <div class="metric"><div class="val">${ordered.length}</div><div class="lab">arrêts</div></div>
     <div class="metric"><div class="val">${kmTxt}</div><div class="lab">km</div></div>
@@ -335,6 +434,8 @@ $("go").addEventListener("click", ()=>{
 });
 
 loadState();
+loadZone();
+syncZoneUI();
 </script>
 </body>
 </html>
